@@ -10,7 +10,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.agent import LLMEvalAgent
+from app.agent import LLMEvalAgent, MODEL_LOAD_LOCK
 from app.github_client import GitHubClient, format_scorecard
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,8 @@ def _compute_confidence(model_name: str, data_file: str) -> dict:
     """Run a quick inference pass to get model confidence statistics."""
     try:
         from transformers import pipeline as hf_pipeline
-        pipe = hf_pipeline("text-classification", model=model_name)
+        with MODEL_LOAD_LOCK:
+            pipe = hf_pipeline("text-classification", model=model_name)
         texts = []
         with open(data_file) as f:
             for line in f:
@@ -115,10 +116,9 @@ async def run_eval_for_pr(
         overall = "pass" if results.get("all_passed", False) else "fail"
         results["overall"] = overall
 
-        # Confidence scoring (non-blocking — uses cached model)
         model_name = agent.models[0].get("name", "") if agent.models else ""
         if model_name:
-            results["confidence"] = _compute_confidence(model_name, data_file)
+            results["confidence"] = await asyncio.to_thread(_compute_confidence, model_name, data_file)
 
         # Audit log entry
         _append_audit_log({

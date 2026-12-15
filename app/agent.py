@@ -2,8 +2,13 @@ import os
 import re
 import logging
 from pathlib import Path
+from threading import Lock
 from langtest import Harness
 from app.utils import load_config, setup_logging
+
+# Transformers 4.x temporarily changes torch.nn.Module.register_parameter
+# during model initialization. Overlapping loads can leave the hook installed.
+MODEL_LOAD_LOCK = Lock()
 
 def _safe_name(s: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]+", "_", s or "model")
@@ -49,7 +54,8 @@ class LLMEvalAgent:
             task = model_cfg.get("type", "text-classification")
             model_out_dir = os.path.join(self.results_dir, _safe_name(model_name))
             os.makedirs(model_out_dir, exist_ok=True)
-            h = Harness(task=task, model={"model": model_name, "hub": hub}, data={"data_source": self.data_file})
+            with MODEL_LOAD_LOCK:
+                h = Harness(task=task, model={"model": model_name, "hub": hub}, data={"data_source": self.data_file})
             h.configure(self._build_tests_config())
             h.generate().run()
             for raw_fmt in self.report_formats:
